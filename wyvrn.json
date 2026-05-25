@@ -1,0 +1,42 @@
+{
+  "name": "opentelemetry-cpp",
+  "version": "1.27.0.0",
+  "schemaVersion": 2,
+  "description": "OpenTelemetry C++ API and SDK (core + tracing, no exporters)",
+  "kind": "StaticLib",
+
+  "compatibility": {
+    "compiler.cppstd": "lte",
+    "compiler.runtime": "exact"
+  },
+
+  "build": {
+    "system":    "cmake",
+    "generator": ["Ninja Multi-Config", "Visual Studio 17 2022"],
+    "configs":   ["Debug", "Release", "RelWithDebInfo", "MinSizeRel"],
+    "configure": [
+      "-DWITH_OTLP_GRPC=OFF",
+      "-DWITH_OTLP_HTTP=OFF",
+      "-DWITH_OTLP_FILE=OFF",
+      "-DWITH_ZIPKIN=OFF",
+      "-DWITH_PROMETHEUS=OFF",
+      "-DWITH_JAEGER=OFF",
+      "-DWITH_ELASTICSEARCH=OFF",
+      "-DWITH_ZPAGES=OFF",
+      "-DWITH_ETW=OFF",
+      "-DWITH_EXAMPLES=OFF",
+      "-DWITH_BENCHMARK=OFF",
+      "-DWITH_FUNC_TESTS=OFF",
+      "-DBUILD_TESTING=OFF",
+      "-DOPENTELEMETRY_INSTALL=ON",
+      "-DWITH_ABI_VERSION_NO=1",
+      "-DCMAKE_DEBUG_POSTFIX=d",
+      "-DCMAKE_RELWITHDEBINFO_POSTFIX=rd",
+      "-DCMAKE_MINSIZEREL_POSTFIX=ms"
+    ],
+    "buildArgs":  ["--parallel"],
+    "installDir": "install"
+  },
+
+  "dependencies": {}
+}
