@@ -1,16 +1,16 @@
 {
   "wyvrnVersion": 2,
-  "generatedAt": "2026-05-25T07:53:38.236Z",
+  "generatedAt": "2026-11-11T09:03:12.954Z",
   "platform": "win_x64",
   "profileName": "default",
   "profile": {
     "os": "Windows",
     "arch": "x86_64",
     "compiler": "msvc",
-    "compiler.version": "193",
+    "compiler.version": "194",
     "compiler.cppstd": "20",
     "compiler.runtime": "dynamic"
   },
-  "profileHash": "45f34c280b0b8672",
+  "profileHash": "dab578c203d618cb",
   "packages": {}
 }
