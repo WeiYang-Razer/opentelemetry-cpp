@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <gtest/gtest.h>
-#include <stddef.h>
+#include <cstddef>
 #include <initializer_list>
 #include <map>
 #include <string>
@@ -13,11 +13,13 @@
 
 #include "opentelemetry/common/macros.h"
 #include "opentelemetry/context/context.h"
+#include "opentelemetry/metrics/async_instruments.h"
 #include "opentelemetry/metrics/meter.h"
+#include "opentelemetry/metrics/observer_result.h"
 #include "opentelemetry/metrics/sync_instruments.h"
 #include "opentelemetry/nostd/function_ref.h"
 #include "opentelemetry/nostd/shared_ptr.h"
-#include "opentelemetry/nostd/string_view.h"
+#include "opentelemetry/nostd/utility.h"
 #include "opentelemetry/nostd/variant.h"
 #include "opentelemetry/sdk/instrumentationscope/instrumentation_scope.h"
 #include "opentelemetry/sdk/metrics/aggregation/aggregation_config.h"
@@ -194,7 +196,7 @@ TEST(HistogramToSumFilterAttributesWithCardinalityLimit, Double)
       {
         for (const MetricData &md : smd.metric_data_)
         {
-          EXPECT_EQ(cardinality_limit, md.point_data_attr_.size());
+          EXPECT_EQ(cardinality_limit + 1, md.point_data_attr_.size());
           for (size_t i = 0; i < md.point_data_attr_.size(); i++)
           {
             EXPECT_EQ(1, md.point_data_attr_[i].attributes.size());
@@ -378,11 +380,8 @@ TEST(CounterToSumFilterAttributesWithCardinalityLimit, Double)
         for (const MetricData &md : smd.metric_data_)
         {
           // When the number of unique attribute sets exceeds the cardinality limit, the
-          // implementation emits up to (cardinality_limit - 1) unique sets and one overflow set,
-          // resulting in a total of cardinality_limit sets. This test checks that the number of
-          // emitted attribute sets is within the expected range, accounting for the overflow
-          // behavior.
-          EXPECT_EQ(cardinality_limit, md.point_data_attr_.size());
+          // implementation emits cardinality_limit unique sets and one overflow set.
+          EXPECT_EQ(cardinality_limit + 1, md.point_data_attr_.size());
           for (size_t i = 0; i < md.point_data_attr_.size(); i++)
           {
             EXPECT_EQ(1, md.point_data_attr_[i].attributes.size());
@@ -413,6 +412,79 @@ TEST(CounterToSumFilterAttributesWithCardinalityLimit, Double)
     });
   }
 }
+
+namespace
+{
+// Observes two different "version" dimensions for the same "attr1" value.
+void ObservableCounterCallback(opentelemetry::metrics::ObserverResult observer, void * /* state */)
+{
+  auto observer_double = opentelemetry::nostd::get<
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObserverResultT<double>>>(observer);
+  observer_double->Observe(1.0,
+                           std::map<std::string, std::string>{{"attr1", "val1"}, {"version", "1"}});
+  observer_double->Observe(2.0,
+                           std::map<std::string, std::string>{{"attr1", "val1"}, {"version", "2"}});
+}
+}  // namespace
+
+// A view dropping "version" collapses both observations onto one point: additive, so 1 + 2,
+// not the last observed value.
+TEST(AsyncCounterToSumFilterAttributes, Double)
+{
+  MeterProvider mp;
+  auto m                      = mp.GetMeter("meter1", "version1", "schema1");
+  std::string instrument_unit = "ms";
+  std::string instrument_name = "observable_counter1";
+  std::string instrument_desc = "observable counter metrics";
+
+  opentelemetry::sdk::metrics::FilterAttributeMap allowedattr;
+  allowedattr["attr1"] = true;
+  std::unique_ptr<opentelemetry::sdk::metrics::AttributesProcessor> attrproc{
+      new opentelemetry::sdk::metrics::FilteringAttributesProcessor(allowedattr)};
+
+  std::shared_ptr<opentelemetry::sdk::metrics::AggregationConfig> dummy_aggregation_config{
+      new opentelemetry::sdk::metrics::AggregationConfig};
+  std::unique_ptr<MockMetricExporter> exporter(new MockMetricExporter());
+  std::shared_ptr<MetricReader> reader{new MockMetricReader(std::move(exporter))};
+  mp.AddMetricReader(reader);
+
+  std::unique_ptr<View> view{new View("view1", "view1_description", AggregationType::kSum,
+                                      dummy_aggregation_config, std::move(attrproc))};
+  std::unique_ptr<InstrumentSelector> instrument_selector{
+      new InstrumentSelector(InstrumentType::kObservableCounter, instrument_name, instrument_unit)};
+  std::unique_ptr<MeterSelector> meter_selector{new MeterSelector("meter1", "version1", "schema1")};
+  mp.AddView(std::move(instrument_selector), std::move(meter_selector), std::move(view));
+
+  auto c = m->CreateDoubleObservableCounter(instrument_name, instrument_desc, instrument_unit);
+  c->AddCallback(ObservableCounterCallback, nullptr);
+
+  size_t collected_points = 0;
+  reader->Collect([&](ResourceMetrics &rm) {
+    for (const ScopeMetrics &smd : rm.scope_metric_data_)
+    {
+      for (const MetricData &md : smd.metric_data_)
+      {
+        EXPECT_EQ(1, md.point_data_attr_.size());
+        for (const PointDataAttributes &dp : md.point_data_attr_)
+        {
+          ++collected_points;
+          EXPECT_EQ(3.0, opentelemetry::nostd::get<double>(
+                             opentelemetry::nostd::get<SumPointData>(dp.point_data).value_));
+          EXPECT_EQ(1, dp.attributes.size());
+          EXPECT_NE(dp.attributes.end(), dp.attributes.find("attr1"));
+          EXPECT_EQ(dp.attributes.end(), dp.attributes.find("version"));
+        }
+      }
+    }
+    return true;
+  });
+  EXPECT_EQ(1, collected_points);
+
+  c->RemoveCallback(ObservableCounterCallback, nullptr);
+}
+
+namespace
+{
 
 class UpDownCounterToSumFixture : public ::testing::TestWithParam<bool>
 {};
@@ -471,3 +543,5 @@ INSTANTIATE_TEST_SUITE_P(UpDownCounterToSum,
                          UpDownCounterToSumFixture,
                          ::testing::Values(true, false));
 #endif
+
+}  // namespace

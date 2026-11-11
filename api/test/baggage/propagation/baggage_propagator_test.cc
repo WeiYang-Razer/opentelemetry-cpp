@@ -21,6 +21,9 @@
 using namespace opentelemetry;
 using namespace opentelemetry::baggage::propagation;
 
+namespace
+{
+
 class BaggageCarrierTest : public context::propagation::TextMapCarrier
 {
 public:
@@ -44,6 +47,21 @@ public:
 
 static BaggagePropagator format;
 
+TEST(BaggagePropagatorTest, DoesNotPropagateHeaderInjection)
+{
+  for (const auto *payload : {"bad=value;a\r\nX-Injected: 1",
+                              "bad=value;a\r\n\r\nGET /smuggled HTTP/1.1\r\nHost: localhost"})
+  {
+    BaggageCarrierTest inbound;
+    inbound.Set("baggage", std::string(payload) + ",good=ok;flag");
+    context::Context base;
+    auto extracted = format.Extract(inbound, base);
+    BaggageCarrierTest outbound;
+    format.Inject(outbound, extracted);
+    EXPECT_EQ(outbound.Get("baggage"), "good=ok;flag");
+  }
+}
+
 TEST(BaggagePropagatorTest, ExtractNoBaggageHeader)
 {
   BaggageCarrierTest carrier;
@@ -52,6 +70,33 @@ TEST(BaggagePropagatorTest, ExtractNoBaggageHeader)
   context::Context ctx2 = format.Extract(carrier, ctx1);
   auto ctx2_baggage     = baggage::GetBaggage(ctx2);
   EXPECT_EQ(ctx2_baggage->ToHeader(), "");
+}
+
+TEST(BaggagePropagatorTest, ExtractEmptyOrInvalidHeaderPreservesBaggage)
+{
+  auto original_baggage = baggage::Baggage::FromHeader("key=value");
+  context::Context base;
+  auto ctx = baggage::SetBaggage(base, original_baggage);
+
+  for (const auto *header : {"", "invalid_header"})
+  {
+    BaggageCarrierTest carrier;
+    carrier.Set(baggage::kBaggageHeader, header);
+    auto extracted = format.Extract(carrier, ctx);
+    EXPECT_EQ(baggage::GetBaggage(extracted), original_baggage);
+    EXPECT_EQ(baggage::GetBaggage(ctx), original_baggage);
+  }
+}
+
+TEST(BaggagePropagatorTest, InjectNullBaggage)
+{
+  BaggageCarrierTest carrier;
+  context::Context base;
+  auto ctx = baggage::SetBaggage(base, nostd::shared_ptr<baggage::Baggage>{});
+
+  format.Inject(carrier, ctx);
+
+  EXPECT_TRUE(carrier.headers_.empty());
 }
 
 TEST(BaggagePropagatorTest, ExtractAndInjectBaggage)
@@ -75,21 +120,21 @@ TEST(BaggagePropagatorTest, ExtractAndInjectBaggage)
   for (const auto &baggage : baggages)
   {
     BaggageCarrierTest carrier1;
-    carrier1.headers_[baggage::kBaggageHeader.data()] = baggage.first;
-    context::Context ctx1                             = context::Context{};
-    context::Context ctx2                             = format.Extract(carrier1, ctx1);
+    carrier1.headers_[baggage::kBaggageHeader] = baggage.first;
+    context::Context ctx1                      = context::Context{};
+    context::Context ctx2                      = format.Extract(carrier1, ctx1);
 
     BaggageCarrierTest carrier2;
     format.Inject(carrier2, ctx2);
-    EXPECT_EQ(carrier2.headers_[baggage::kBaggageHeader.data()], baggage.second);
+    EXPECT_EQ(carrier2.headers_[baggage::kBaggageHeader], baggage.second);
 
     std::vector<std::string> fields;
     format.Fields([&fields](nostd::string_view field) {
-      fields.push_back(field.data());
+      fields.emplace_back(field.data());
       return true;
     });
     EXPECT_EQ(fields.size(), 1);
-    EXPECT_EQ(fields[0], baggage::kBaggageHeader.data());
+    EXPECT_EQ(fields[0], baggage::kBaggageHeader);
   }
 }
 
@@ -104,20 +149,22 @@ TEST(BaggagePropagatorTest, InjectEmptyHeader)
   {
     // Test empty baggage in context
     BaggageCarrierTest carrier1;
-    carrier1.headers_[baggage::kBaggageHeader.data()] = "";
-    context::Context ctx1                             = context::Context{};
-    context::Context ctx2                             = format.Extract(carrier1, ctx1);
+    carrier1.headers_[baggage::kBaggageHeader] = "";
+    context::Context ctx1                      = context::Context{};
+    context::Context ctx2                      = format.Extract(carrier1, ctx1);
     format.Inject(carrier, ctx2);
     EXPECT_EQ(carrier.headers_.find(baggage::kBaggageHeader), carrier.headers_.end());
   }
   {
     // Invalid baggage in context
     BaggageCarrierTest carrier1;
-    carrier1.headers_[baggage::kBaggageHeader.data()] = "InvalidBaggageData";
-    context::Context ctx1                             = context::Context{};
-    context::Context ctx2                             = format.Extract(carrier1, ctx1);
+    carrier1.headers_[baggage::kBaggageHeader] = "InvalidBaggageData";
+    context::Context ctx1                      = context::Context{};
+    context::Context ctx2                      = format.Extract(carrier1, ctx1);
 
     format.Inject(carrier, ctx2);
     EXPECT_EQ(carrier.headers_.find(baggage::kBaggageHeader), carrier.headers_.end());
   }
 }
+
+}  // namespace

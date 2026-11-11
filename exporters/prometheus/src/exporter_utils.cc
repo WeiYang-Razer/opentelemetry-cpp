@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <map>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -18,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "opentelemetry/common/detail/ascii.h"
 #include "opentelemetry/exporters/prometheus/exporter_utils.h"
 #include "opentelemetry/nostd/variant.h"
 #include "opentelemetry/sdk/common/attribute_utils.h"
@@ -96,10 +96,8 @@ inline std::string Sanitize(std::string name, const T &valid)
 std::string SanitizeLabel(std::string label_key)
 {
   return Sanitize(std::move(label_key), [](int i, char c) {
-    return (c >= 'a' && c <= 'z') ||  //
-           (c >= 'A' && c <= 'Z') ||  //
-           c == '_' ||                //
-           (c >= '0' && c <= '9' && i > 0);
+    return opentelemetry::common::detail::IsAsciiAlpha(c) || c == '_' ||
+           (opentelemetry::common::detail::IsAsciiDigit(c) && i > 0);
   });
 }
 
@@ -144,8 +142,6 @@ std::vector<prometheus_client::MetricFamily> PrometheusExporterUtils::TranslateT
   {
     for (const auto &metric_data : instrumentation_info.metric_data_)
     {
-      auto origin_name = metric_data.instrument_descriptor.name_;
-      auto unit        = metric_data.instrument_descriptor.unit_;
       prometheus_client::MetricFamily metric_family;
       metric_family.help = metric_data.instrument_descriptor.description_;
       auto front         = metric_data.point_data_attr_.front();
@@ -258,8 +254,8 @@ std::string PrometheusExporterUtils::SanitizeNames(std::string name)
   constexpr const auto replacement_dup = '=';
 
   auto valid = [](int i, char c) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ':' ||
-        (c >= '0' && c <= '9' && i > 0))
+    if (opentelemetry::common::detail::IsAsciiAlpha(c) || c == ':' ||
+        (opentelemetry::common::detail::IsAsciiDigit(c) && i > 0))
     {
       return true;
     }
@@ -290,14 +286,6 @@ std::string PrometheusExporterUtils::SanitizeNames(std::string name)
   }
   return name;
 }
-
-#if OPENTELEMETRY_HAVE_WORKING_REGEX
-const std::regex INVALID_CHARACTERS_PATTERN("[^a-zA-Z0-9]");
-const std::regex CHARACTERS_BETWEEN_BRACES_PATTERN("\\{(.*?)\\}");
-const std::regex SANITIZE_LEADING_UNDERSCORES("^_+");
-const std::regex SANITIZE_TRAILING_UNDERSCORES("_+$");
-const std::regex SANITIZE_CONSECUTIVE_UNDERSCORES("[_]{2,}");
-#endif
 
 std::string PrometheusExporterUtils::GetEquivalentPrometheusUnit(
     const std::string &raw_metric_unit_name)
@@ -374,6 +362,7 @@ std::string PrometheusExporterUtils::GetPrometheusPerUnit(const std::string &per
 std::string PrometheusExporterUtils::RemoveUnitPortionInBraces(const std::string &unit)
 {
 #if OPENTELEMETRY_HAVE_WORKING_REGEX
+  static const std::regex CHARACTERS_BETWEEN_BRACES_PATTERN("\\{(.*?)\\}");
   return std::regex_replace(unit, CHARACTERS_BETWEEN_BRACES_PATTERN, "");
 #else
   bool in_braces = false;
@@ -428,6 +417,10 @@ std::string PrometheusExporterUtils::ConvertRateExpressedToPrometheusUnit(
 std::string PrometheusExporterUtils::CleanUpString(const std::string &str)
 {
 #if OPENTELEMETRY_HAVE_WORKING_REGEX
+  static const std::regex INVALID_CHARACTERS_PATTERN("[^a-zA-Z0-9]");
+  static const std::regex SANITIZE_LEADING_UNDERSCORES("^_+");
+  static const std::regex SANITIZE_TRAILING_UNDERSCORES("_+$");
+  static const std::regex SANITIZE_CONSECUTIVE_UNDERSCORES("[_]{2,}");
   std::string cleaned_string = std::regex_replace(str, INVALID_CHARACTERS_PATTERN, "_");
   cleaned_string = std::regex_replace(cleaned_string, SANITIZE_CONSECUTIVE_UNDERSCORES, "_");
   cleaned_string = std::regex_replace(cleaned_string, SANITIZE_TRAILING_UNDERSCORES, "");
@@ -441,7 +434,7 @@ std::string PrometheusExporterUtils::CleanUpString(const std::string &str)
   }
   std::transform(cleaned_string.begin(), cleaned_string.end(), cleaned_string.begin(),
                  [](const char c) {
-                   if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+                   if (opentelemetry::common::detail::IsAsciiAlnum(c))
                    {
                      return c;
                    }

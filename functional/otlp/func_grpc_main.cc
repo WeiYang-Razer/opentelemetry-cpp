@@ -1,10 +1,10 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <stdio.h>
-#include <string.h>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -13,7 +13,6 @@
 #include "opentelemetry/exporters/otlp/otlp_grpc_exporter_options.h"
 #include "opentelemetry/nostd/shared_ptr.h"
 #include "opentelemetry/nostd/string_view.h"
-#include "opentelemetry/sdk/common/attribute_utils.h"
 #include "opentelemetry/sdk/common/global_log_handler.h"
 #include "opentelemetry/sdk/trace/exporter.h"
 #include "opentelemetry/sdk/trace/processor.h"
@@ -40,22 +39,29 @@ const int TEST_FAILED = 1;
   Command line parameters.
 */
 
+namespace
+{
 enum class TestMode : std::uint8_t
 {
   kNone,
   kHttp,
   kHttps
 };
+}  // namespace
 
 static bool opt_help   = false;
 static bool opt_list   = false;
 static bool opt_debug  = false;
 static bool opt_secure = false;
 // HTTPS by default
-static std::string opt_endpoint = "https://127.0.0.1:4317";
+constexpr char kDefaultOptEndpoint[] = "https://127.0.0.1:4317";
+static std::string opt_endpoint;
 static std::string opt_cert_dir;
 static std::string opt_test_name;
 static TestMode opt_mode = TestMode::kNone;
+
+namespace
+{
 
 /*
   Log parsing
@@ -203,7 +209,7 @@ static void instrumented_payload(const otlp::OtlpGrpcExporterOptions &opts)
   cleanup();
 }
 
-static void usage(FILE *out)
+static void usage(std::FILE *out)
 {
   static const char *msg =
       "Usage: func_otlp_grpc [options] test_name\n"
@@ -216,7 +222,7 @@ static void usage(FILE *out)
       "                      - none: no endpoint\n"
       "                      - http: http endpoint\n"
       "                      - https: https endpoint\n";
-  fprintf(out, "%s", msg);
+  std::fprintf(out, "%s", msg);
 }
 
 static int parse_args(int argc, char *argv[])
@@ -226,19 +232,19 @@ static int parse_args(int argc, char *argv[])
 
   while (remaining_argc > 0)
   {
-    if (strcmp(*remaining_argv, "--help") == 0)
+    if (std::strcmp(*remaining_argv, "--help") == 0)
     {
       opt_help = true;
       return 0;
     }
 
-    if (strcmp(*remaining_argv, "--list") == 0)
+    if (std::strcmp(*remaining_argv, "--list") == 0)
     {
       opt_list = true;
       return 0;
     }
 
-    if (strcmp(*remaining_argv, "--debug") == 0)
+    if (std::strcmp(*remaining_argv, "--debug") == 0)
     {
       opt_debug = true;
       remaining_argc--;
@@ -248,7 +254,7 @@ static int parse_args(int argc, char *argv[])
 
     if (remaining_argc >= 2)
     {
-      if (strcmp(*remaining_argv, "--cert-dir") == 0)
+      if (std::strcmp(*remaining_argv, "--cert-dir") == 0)
       {
         remaining_argc--;
         remaining_argv++;
@@ -258,7 +264,7 @@ static int parse_args(int argc, char *argv[])
         continue;
       }
 
-      if (strcmp(*remaining_argv, "--endpoint") == 0)
+      if (std::strcmp(*remaining_argv, "--endpoint") == 0)
       {
         remaining_argc--;
         remaining_argv++;
@@ -268,7 +274,7 @@ static int parse_args(int argc, char *argv[])
         continue;
       }
 
-      if (strcmp(*remaining_argv, "--mode") == 0)
+      if (std::strcmp(*remaining_argv, "--mode") == 0)
       {
         remaining_argc--;
         remaining_argv++;
@@ -312,21 +318,22 @@ static int parse_args(int argc, char *argv[])
   return 0;
 }
 
-typedef int (*test_func_t)();
+using test_func_t = int (*)();
 
 struct test_case
 {
-  std::string m_name;
-  test_func_t m_func;
+  nostd::string_view m_name;
+  test_func_t m_func{nullptr};
 };
+
+}  // namespace
 
 static int test_basic();
 
-static int test_cert_not_found();
+// static int test_cert_not_found();  // disabled: see TODO above all_tests
 static int test_cert_invalid();
 static int test_cert_unreadable();
 
-#ifdef ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW
 static int test_client_cert_not_found();
 static int test_client_cert_invalid();
 static int test_client_cert_unreadable();
@@ -335,13 +342,13 @@ static int test_client_key_not_found();
 static int test_client_key_invalid();
 static int test_client_key_unreadable();
 static int test_mtls_ok();
-#endif  // ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW
 
+// TODO: re-enable "cert-not-found" once gRPC releases grpc/grpc#42608 (OpenSSL NO_ATEXIT fix for
+// grpc/grpc#38539).
 static const test_case all_tests[] = {{"basic", test_basic},
-                                      {"cert-not-found", test_cert_not_found},
+                                      // {"cert-not-found", test_cert_not_found},
                                       {"cert-invalid", test_cert_invalid},
                                       {"cert-unreadable", test_cert_unreadable},
-#ifdef ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW
                                       {"client-cert-not-found", test_client_cert_not_found},
                                       {"client-cert-invalid", test_client_cert_invalid},
                                       {"client-cert-unreadable", test_client_cert_unreadable},
@@ -350,7 +357,6 @@ static const test_case all_tests[] = {{"basic", test_basic},
                                       {"client-key-invalid", test_client_key_invalid},
                                       {"client-key-unreadable", test_client_key_unreadable},
                                       {"mtls-ok", test_mtls_ok},
-#endif  // ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW
                                       {"", nullptr}};
 
 static void list_test_cases()
@@ -387,6 +393,8 @@ int main(int argc, char *argv[])
   // Program name
   argc--;
   argv++;
+
+  opt_endpoint = kDefaultOptEndpoint;
 
   int rc = parse_args(argc, argv);
 
@@ -506,6 +514,7 @@ static int test_basic()
   return expect_connection_failed();
 }
 
+#if 0  // disabled: see TODO above all_tests
 static int test_cert_not_found()
 {
   otlp::OtlpGrpcExporterOptions opts;
@@ -532,6 +541,7 @@ static int test_cert_not_found()
 
   return expect_connection_failed();
 }
+#endif
 
 static int test_cert_invalid()
 {
@@ -587,7 +597,6 @@ static int test_cert_unreadable()
   return expect_connection_failed();
 }
 
-#ifdef ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW
 static int test_client_cert_not_found()
 {
   otlp::OtlpGrpcExporterOptions opts;
@@ -820,4 +829,3 @@ static int test_mtls_ok()
 
   return expect_success();
 }
-#endif  // ENABLE_OTLP_GRPC_SSL_MTLS_PREVIEW

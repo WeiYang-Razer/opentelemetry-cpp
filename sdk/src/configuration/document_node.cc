@@ -1,10 +1,12 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <cctype>
+#include <cstdint>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 
+#include "opentelemetry/common/detail/ascii.h"
 #include "opentelemetry/sdk/common/env_variables.h"
 #include "opentelemetry/sdk/configuration/document_node.h"
 #include "opentelemetry/sdk/configuration/invalid_schema_exception.h"
@@ -155,7 +157,7 @@ std::string DocumentNode::DoOneSubstitution(const std::string &text) const
   }
 
   c = text[begin_name];
-  if (!std::isalpha(c) && c != '_')
+  if (!opentelemetry::common::detail::IsAsciiAlpha(c) && c != '_')
   {
     std::string message = illegal_msg;
     message.append(text);
@@ -167,7 +169,7 @@ std::string DocumentNode::DoOneSubstitution(const std::string &text) const
   for (size_t i = begin_name + 1; i + 2 <= len; i++)
   {
     c = text[i];
-    if (std::isalnum(c) || (c == '_'))
+    if (opentelemetry::common::detail::IsAsciiAlnum(c) || (c == '_'))
     {
       end_name = i + 1;
     }
@@ -240,7 +242,7 @@ size_t DocumentNode::IntegerFromString(const std::string &value) const
   const char *ptr = value.c_str();
   char *end       = nullptr;
   size_t len      = value.length();
-  size_t val      = strtoll(ptr, &end, 10);
+  size_t val      = std::strtoll(ptr, &end, 10);
   if (ptr + len != end)
   {
     std::string message("Illegal integer value: ");
@@ -250,12 +252,40 @@ size_t DocumentNode::IntegerFromString(const std::string &value) const
   return val;
 }
 
+std::int64_t DocumentNode::SignedIntegerFromString(const std::string &value) const
+{
+  try
+  {
+    std::size_t pos  = 0;
+    std::int64_t val = std::stoll(value, &pos);
+    if (pos != value.length())
+    {
+      std::string message("Illegal integer value: ");
+      message.append(value);
+      throw InvalidSchemaException(Location(), message);
+    }
+    return val;
+  }
+  catch (const std::invalid_argument &)
+  {
+    std::string message("Illegal integer value: ");
+    message.append(value);
+    throw InvalidSchemaException(Location(), message);
+  }
+  catch (const std::out_of_range &)
+  {
+    std::string message("Illegal integer value: ");
+    message.append(value);
+    throw InvalidSchemaException(Location(), message);
+  }
+}
+
 double DocumentNode::DoubleFromString(const std::string &value) const
 {
   const char *ptr = value.c_str();
   char *end       = nullptr;
   size_t len      = value.length();
-  double val      = strtod(ptr, &end);
+  double val      = std::strtod(ptr, &end);
   if (ptr + len != end)
   {
     std::string message("Illegal double value: ");
